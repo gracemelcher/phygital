@@ -62,7 +62,7 @@ class DemoSource {
   name = 'Demo';
   connect(h) {
     this.h = h;
-    this.cfg = { perimeter_m: 6, volume: 0.01, alarm_on: false, led_on: true, detect_human: true, detect_animal: false };
+    this.cfg = { perimeter_m: 6, volume: 0.01, alarm_on: false, led_on: true, detect_human: true, detect_animal: false, demo_radar: 0 };
     this.t0 = Date.now(); this.prev = [null, null, null]; this.occupied = false; this.lastInside = 0;
     h.status('Demo data', true);
     h.log('Demo mode: a simulated person walks around the device every 75 s.');
@@ -75,7 +75,7 @@ class DemoSource {
     this.h.attributes({ firmware: 'demo', board: 'simulated',
       radar1_online: true, radar2_online: true, radar3_online: true, mic_ok: true, speaker_ok: true, sound_ai_ok: true,
       active_perimeter_m: c.perimeter_m, active_volume: c.volume, active_alarm_on: c.alarm_on, active_led_on: c.led_on,
-      active_detect_human: c.detect_human, active_detect_animal: c.detect_animal });
+      active_detect_human: c.detect_human, active_detect_animal: c.detect_animal, active_demo_radar: c.demo_radar });
   }
   tick() {
     const t = (Date.now() - this.t0) / 1000;
@@ -85,6 +85,7 @@ class DemoSource {
     const out = {}, dirs = []; let inside = false, nearest = 99;
     for (let i = 0; i < 3; i++) {
       const diff = Math.abs(((angle - i * 120 + 540) % 360) - 180), p = `r${i + 1}`;
+      if (this.cfg.demo_radar && this.cfg.demo_radar !== i + 1) { out[`${p}_state`] = 'ignored'; this.prev[i] = null; continue; }   // live demo mode
       if (diff < 70 && d < 10.5) {
         const dist = +(d + 0.25 * i + (Math.random() - 0.5) * 0.08).toFixed(2);
         const delta = this.prev[i] == null ? 0 : dist - this.prev[i];
@@ -124,6 +125,7 @@ class DemoSource {
     if (typeof obj.led_on === 'boolean') c.led_on = obj.led_on;
     for (const k of ['detect_human', 'detect_animal']) if (typeof obj[k] === 'boolean') c[k] = obj[k];
     if (!c.detect_human && !c.detect_animal) c.detect_human = true;
+    if (Number.isInteger(obj.demo_radar)) c.demo_radar = clamp(obj.demo_radar, 0, 3);
     this.h.log('Settings: ' + JSON.stringify(c));
     setTimeout(() => this.sendInfo(), 250);
   }

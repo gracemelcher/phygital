@@ -7,7 +7,7 @@
 //          1 = person approaching, 2 = animal, 3 = nothing. Categories chosen in the app's "Detect for"
 //          beep, faster as they get closer; the others are only logged. Default: people only.
 // Remote settings (MQTT topic phygital/<id>/settings, or USB): perimeter_m, volume, alarm_on, led_on,
-//          detect_human, detect_animal
+//          detect_human, detect_animal, demo_radar (live demo: 1-3 = use only that radar, 0 = all)
 //
 // Wiring (GPIO numbers; radar TX goes to the ESP32's RX pin and vice versa)
 //   Radar 1: TX->4,  RX->5     Radar 2: TX->6, RX->7     Radar 3: TX->15, RX->16
@@ -38,7 +38,7 @@
 #include "mqtt_link.h"
 #include "alert_logic.h"
 
-const char* FW_VERSION = "0.7.0-s3";
+const char* FW_VERSION = "0.8.0-s3";
 
 // Types (must be at the top for Arduino IDE)
 const int HIST = 8;               // distance history: 8 readings x 0.2 s = ~1.6 s
@@ -64,7 +64,11 @@ struct Config {
   bool  ledOn      = true;        // LED on/off
   bool  detectHuman  = true;      // "Detect for": people sound the alarm
   bool  detectAnimal = false;     // "Detect for": animals sound the alarm
+  int   demoRadar  = 0;           // live demo mode: 1-3 = only that radar counts, 0 = all radars (admin dashboard)
 } cfg;
+
+// Whether radar i (0-based) counts right now: all of them, or only the live demo radar
+bool radarUsed(int i) { return cfg.demoRadar == 0 || i == cfg.demoRadar - 1; }
 
 // ================= FIXED SETTINGS =================
 const bool  INCLUDE_STILL = false;       // alarm: false = only MOVING people count
@@ -359,6 +363,7 @@ void loadConfig() {
   cfg.ledOn      = prefs.getBool("led", cfg.ledOn);
   cfg.detectHuman  = prefs.getBool("det_human", cfg.detectHuman);
   cfg.detectAnimal = prefs.getBool("det_animal", cfg.detectAnimal);
+  cfg.demoRadar    = prefs.getInt("demo_radar", cfg.demoRadar);
   prefs.end();
 }
 
@@ -370,6 +375,7 @@ void saveConfig() {
   prefs.putBool("led", cfg.ledOn);
   prefs.putBool("det_human", cfg.detectHuman);
   prefs.putBool("det_animal", cfg.detectAnimal);
+  prefs.putInt("demo_radar", cfg.demoRadar);
   prefs.end();
 }
 
@@ -378,6 +384,12 @@ bool takeFloat(JsonObjectConst c, const char* k, float &f, float lo, float hi) {
   float v = constrain(c[k].as<float>(), lo, hi);
   if (v == f) return false;
   f = v; return true;
+}
+bool takeInt(JsonObjectConst c, const char* k, int &n, int lo, int hi) {
+  if (!c[k].is<int>()) return false;
+  int v = constrain(c[k].as<int>(), lo, hi);
+  if (v == n) return false;
+  n = v; return true;
 }
 bool takeBool(JsonObjectConst c, const char* k, bool &b) {
   if (!c[k].is<bool>() || c[k].as<bool>() == b) return false;
@@ -391,7 +403,8 @@ void onRemoteConfig(JsonObjectConst c) {
                | takeBool (c, "alarm_on",    cfg.alarmOn)
                | takeBool (c, "led_on",      cfg.ledOn)
                | takeBool (c, "detect_human",  cfg.detectHuman)
-               | takeBool (c, "detect_animal", cfg.detectAnimal);
+               | takeBool (c, "detect_animal", cfg.detectAnimal)
+               | takeInt  (c, "demo_radar",    cfg.demoRadar, 0, NUM_RADARS);
   if (!cfg.detectHuman && !cfg.detectAnimal) cfg.detectHuman = true;   // at least one must stay selected
   if (changed) configChanged = true;               // saved + reported from loop()
 }
@@ -406,7 +419,8 @@ void addIfChanged(JsonDocument &doc, const char* key, T value, bool full) {
 }
 float round2(float v) { return roundf(v * 100) / 100; }
 
-const char* stateWord(const RadarInfo &r) {
+const char* stateWord(const RadarInfo &r, bool used) {
+  if (!used) return "ignored";                 // live demo mode: another radar is the only one used
   if (!r.online) return "offline";
   if (!fresh(r)) return "no_data";
   return r.state == 2 ? "moving" : r.state == 1 ? "still" : "none";
@@ -415,11 +429,11 @@ const char* motionWord(Motion m) { return m == CLOSER ? "approach" : m == AWAY ?
 const char* ledWord(LedColor c)  { return c == RED ? "red" : c == GREEN ? "green" : c == BLUE ? "blue" : "off"; }
 const char* micWord(int lvl)     { return lvl >= LOUD_ABOVE ? "loud" : lvl >= QUIET_BELOW ? "sound" : "quiet"; }
 
-void addRadar(JsonDocument &doc, const char* p, const RadarInfo &r, bool full) {
+void addRadar(JsonDocument &doc, const char* p, const RadarInfo &r, bool used, bool full) {
   char k[24];
-  const char* st = stateWord(r);
+  const char* st = stateWord(r, used);
   snprintf(k, sizeof(k), "%s_state", p);     addIfChanged(doc, k, st, full);
-  if (r.state == 0 || !fresh(r)) return;     // no target: skip numbers
+  if (!used || r.state == 0 || !fresh(r)) return;   // ignored or no target: skip numbers
   snprintf(k, sizeof(k), "%s_dist_m", p);    addIfChanged(doc, k, round2(r.dist), full);
   snprintf(k, sizeof(k), "%s_speed_mps", p); addIfChanged(doc, k, round2(r.speed), full);
   snprintf(k, sizeof(k), "%s_dir", p);       addIfChanged(doc, k, motionWord(motionOf(r)), full);
@@ -429,7 +443,7 @@ void addRadar(JsonDocument &doc, const char* p, const RadarInfo &r, bool full) {
 void publishTelemetry(const char* zone, float nearest, bool sounding, bool full) {
   JsonDocument doc;
   char p[4];
-  for (int i = 0; i < NUM_RADARS; i++) { snprintf(p, sizeof(p), "r%d", i + 1); addRadar(doc, p, r[i], full); }
+  for (int i = 0; i < NUM_RADARS; i++) { snprintf(p, sizeof(p), "r%d", i + 1); addRadar(doc, p, r[i], radarUsed(i), full); }
   addIfChanged(doc, "perimeter", zone, full);
   if (strcmp(zone, "inside") == 0) addIfChanged(doc, "nearest_m", round2(nearest), full);
   addIfChanged(doc, "mic_state", micWord(pubMicLevel), full);
@@ -478,6 +492,7 @@ void sendDeviceInfo() {
   doc["active_led_on"] = cfg.ledOn;
   doc["active_detect_human"] = cfg.detectHuman;
   doc["active_detect_animal"] = cfg.detectAnimal;
+  doc["active_demo_radar"] = cfg.demoRadar;
   char buf[512];
   size_t n = serializeJson(doc, buf, sizeof(buf));
   mqttSendInfo(buf, n);
@@ -503,7 +518,8 @@ void sendSettings() {
   doc["led_on"]      = cfg.ledOn;
   doc["detect_human"]  = cfg.detectHuman;
   doc["detect_animal"] = cfg.detectAnimal;
-  char buf[200];
+  doc["demo_radar"]    = cfg.demoRadar;
+  char buf[220];
   size_t n = serializeJson(doc, buf, sizeof(buf));
   mqttSendSettings(buf, n);
 }
@@ -529,6 +545,7 @@ void printConfig() {
   Serial.printf("Settings: perimeter %.1f m, volume %.3f, alarm %s, LED %s, detect for %s\n",
                 cfg.perimeterM, cfg.volume, cfg.alarmOn ? "on" : "off", cfg.ledOn ? "on" : "off",
                 cfg.detectHuman && cfg.detectAnimal ? "people + animals" : cfg.detectAnimal ? "animals" : "people");
+  if (cfg.demoRadar) Serial.printf("LIVE DEMO MODE: only radar %d is used\n", cfg.demoRadar);
 }
 
 // Wi-Fi MAC read straight from the chip (WiFi.macAddress() can return zeros before Wi-Fi starts)
@@ -607,7 +624,7 @@ void loop() {
   Motion m[NUM_RADARS];
   bool closer = false, away = false, same = false, insideNow = false;
   for (int i = 0; i < NUM_RADARS; i++) {
-    m[i] = motionOf(r[i]);
+    m[i] = radarUsed(i) ? motionOf(r[i]) : NONE;
     closer |= m[i] == CLOSER; away |= m[i] == AWAY; same |= m[i] == SAME;
   }
   setLed(closer ? RED : away ? GREEN : same ? BLUE : OFF);
@@ -617,6 +634,7 @@ void loop() {
   rv.perimeter = cfg.perimeterM;
   float nearNow = cfg.perimeterM;
   for (int i = 0; i < NUM_RADARS; i++) {
+    if (!radarUsed(i)) continue;                     // live demo mode
     if (inPerimeter(r[i])) {
       insideNow = true; nearNow = min(nearNow, r[i].dist);
       rv.approaching |= m[i] == CLOSER;

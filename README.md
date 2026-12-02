@@ -51,6 +51,8 @@ Radar motion is the main signal; the sound model (human footsteps, animal footst
 
 **Detect for** in the app (the arrow next to "Set detection range") picks which of people and animals sound the alarm. After 1 s, the speaker beeps faster as they get closer. Kinds that aren't selected are still logged to history, silently. The default is people only. With animals selected, motion with unsure animal footsteps also counts as an animal instead of being ignored.
 
+**Live demo mode** (admin dashboard, Settings): the device uses only one radar, radar 1 by default, and reports the others as `ignored`. It applies as soon as you tick it and stays on through restarts until you untick it.
+
 The rules and thresholds are in `phygital/alert_logic.h`. Test changes without the board:
 
 ```bash

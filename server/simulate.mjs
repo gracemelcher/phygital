@@ -13,7 +13,7 @@ const cfg = { mqttUrl: 'mqtt://localhost:1883', username: '', password: '', topi
 const ID = process.argv[2] || 'phygital-sim';
 const T = k => `${cfg.topicRoot}/${ID}/${k}`;
 
-const settings = { perimeter_m: 6, volume: 0.01, alarm_on: true, led_on: true, detect_human: true, detect_animal: false };
+const settings = { perimeter_m: 6, volume: 0.01, alarm_on: true, led_on: true, detect_human: true, detect_animal: false, demo_radar: 0 };
 const client = mqtt.connect(cfg.mqttUrl, {
   username: cfg.username || undefined, password: cfg.password || undefined, clientId: ID,
   will: { topic: T('status'), payload: 'offline', retain: true, qos: 1 },
@@ -24,7 +24,7 @@ function sendInfo() {
     firmware: 'simulator', board: 'simulated', mac_address: '00:00:00:00:00:00', wifi_rssi_dbm: -60,
     radar1_online: true, radar2_online: true, radar3_online: true, psram_ok: true, mic_ok: true, speaker_ok: true, sound_ai_ok: true,
     active_perimeter_m: settings.perimeter_m, active_volume: settings.volume, active_alarm_on: settings.alarm_on, active_led_on: settings.led_on,
-    active_detect_human: settings.detect_human, active_detect_animal: settings.detect_animal,
+    active_detect_human: settings.detect_human, active_detect_animal: settings.detect_animal, active_demo_radar: settings.demo_radar,
   }), { retain: true });
 }
 
@@ -47,6 +47,7 @@ client.on('message', (topic, buf) => {
   for (const k of ['alarm_on', 'led_on', 'detect_human', 'detect_animal'])
     if (typeof m[k] === 'boolean' && m[k] !== settings[k]) { settings[k] = m[k]; changed = true; }
   if (!settings.detect_human && !settings.detect_animal) settings.detect_human = true;
+  if (Number.isInteger(m.demo_radar) && clamp(m.demo_radar, 0, 3) !== settings.demo_radar) { settings.demo_radar = clamp(m.demo_radar, 0, 3); changed = true; }
   if (changed) {
     console.log('Settings:', JSON.stringify(settings));
     sendInfo();
@@ -74,6 +75,7 @@ setInterval(() => {
   const out = {}, dirs = []; let inside = false, approaching = false, nearest = 99;
   for (let i = 0; i < 3; i++) {
     const diff = Math.abs(((angle - i * 120 + 540) % 360) - 180), p = `r${i + 1}`;
+    if (settings.demo_radar && settings.demo_radar !== i + 1) { out[`${p}_state`] = 'ignored'; prev[i] = null; continue; }   // live demo mode
     if (diff < 70 && d < 10.5) {
       const dist = +(d + 0.25 * i + (Math.random() - 0.5) * 0.08).toFixed(2);
       const delta = prev[i] == null ? 0 : dist - prev[i];

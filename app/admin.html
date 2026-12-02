@@ -57,6 +57,10 @@ td.flash { animation: flash 1s ease-out; }
 .form .row { display: flex; gap: 10px; align-items: center; }
 .checks { display: flex; gap: 18px; }
 .checks label { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; }
+.demo { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.demo.on { border-color: var(--bad, #C2502F); }
+.demo select { padding: 3px 6px; }
+.form .demo label { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; font-weight: 600; }
 .log { max-height: 340px; overflow: auto; }
 .log td { font: 12px/1.4 ui-monospace, Menlo, monospace; word-break: break-all; }
 .events td:first-child { white-space: nowrap; color: var(--muted); width: 1%; }
@@ -95,6 +99,11 @@ td.flash { animation: flash 1s ease-out; }
       <div class="checks">
         <label><input type="checkbox" id="sAlarm"> Armed (speaker on)</label>
         <label><input type="checkbox" id="sLed"> LED on</label>
+      </div>
+      <div class="demo" id="demoBox">
+        <label><input type="checkbox" id="sDemo"> Live demo mode</label>
+        <span>use only radar <select id="sDemoR"><option>1</option><option>2</option><option>3</option></select></span>
+        <span class="note" id="demoNote">Applies right away. The other radars are ignored.</span>
       </div>
       <div class="row">
         <button class="primary" type="submit" id="btnSave" disabled>Save to device</button>
@@ -276,11 +285,28 @@ function renderSettings() {
   if (info.active_volume != null) $('sVol').value = info.active_volume;
   if (info.active_alarm_on != null) $('sAlarm').checked = info.active_alarm_on;
   if (info.active_led_on != null) $('sLed').checked = info.active_led_on;
+  renderDemo();
 }
+// Live demo mode: the device uses only one radar (demo_radar 1-3; 0 = all). Sent as soon as it's toggled.
+function renderDemo() {
+  const d = info.active_demo_radar;
+  if (d != null) { $('sDemo').checked = d > 0; if (d > 0) $('sDemoR').value = d; }
+  $('demoBox').classList.toggle('on', d > 0);
+  $('demoNote').textContent = d > 0 ? `On: only radar ${d} is used, the others are ignored.`
+    : d === 0 ? 'Off: all radars are used.' : 'Needs firmware 0.8 or later.';
+}
+function sendDemo() {
+  if (!src) return;
+  src.sendConfig({ demo_radar: $('sDemo').checked ? +$('sDemoR').value : 0 });
+  $('demoNote').textContent = 'Sent. Waiting for the device to confirm…';
+}
+$('sDemo').onchange = sendDemo;
+$('sDemoR').onchange = () => { if ($('sDemo').checked) sendDemo(); };
 $('setForm').onsubmit = e => {
   e.preventDefault();
   if (!src) return;
-  src.sendConfig({ perimeter_m: +$('sPer').value, volume: +$('sVol').value, alarm_on: $('sAlarm').checked, led_on: $('sLed').checked });
+  src.sendConfig({ perimeter_m: +$('sPer').value, volume: +$('sVol').value, alarm_on: $('sAlarm').checked, led_on: $('sLed').checked,
+                   demo_radar: $('sDemo').checked ? +$('sDemoR').value : 0 });
   $('setNote').textContent = 'Sent. The values update when the device confirms.';
   document.activeElement?.blur();
   setTimeout(() => { $('setNote').textContent = ''; }, 5000);
@@ -321,6 +347,7 @@ function renderSummary() {
     ['Why', esc(state.alert_reason ?? '—')],
     ['Perimeter', z === 'inside' ? `<span class="badv">someone inside</span>${state.nearest_m != null ? ' · ' + state.nearest_m.toFixed(2) + ' m' : ''}` : esc(z ?? '—')],
     ['Armed', info.active_alarm_on == null ? '—' : info.active_alarm_on ? 'yes' : 'no'],
+    ['Live demo', info.active_demo_radar > 0 ? `<span class="badv">on</span> · only radar ${info.active_demo_radar}` : info.active_demo_radar === 0 ? 'off' : '—'],
     ['Alarm radius', info.active_perimeter_m != null ? `${info.active_perimeter_m} m` : '—'],
     ['Sound', state.sound_label ? `${esc(state.sound_label)} (${Math.round((state.sound_score ?? 0) * 100)}%)` : '—'],
     ['Footsteps', state.footsteps === 1 ? '<span class="badv">yes</span>' : state.footsteps === 0 ? 'no' : '—'],
