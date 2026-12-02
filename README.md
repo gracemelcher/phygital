@@ -45,9 +45,11 @@ On Harvard Wi-Fi, register the MAC address printed at boot at [getonline.harvard
 
 Radar motion is the main signal; the sound model (human footsteps, animal footsteps, background noise) decides what the motion is. Each moment falls into one of three categories:
 
-1. **Person** (motion plus human footsteps or unclear sound): after 1 s, the speaker beeps faster as they get closer.
-2. **Animal** (motion plus confident animal footsteps): silent, logged to history.
+1. **Person** (motion plus human footsteps or unclear sound).
+2. **Animal** (motion plus confident animal footsteps).
 3. **Nothing.**
+
+**Detect for** in the app (the arrow next to "Set detection range") picks which of people and animals sound the alarm. After 1 s, the speaker beeps faster as they get closer. Kinds that aren't selected are still logged to history, silently. The default is people only. With animals selected, motion with unsure animal footsteps also counts as an animal instead of being ignored.
 
 The rules and thresholds are in `phygital/alert_logic.h`. Test changes without the board:
 
@@ -65,7 +67,7 @@ python3 -m http.server 8000 --directory app
 
 In the phone app, tap the connection status to connect over the internet, over USB (Chrome, localhost only), or with demo data.
 
-The phone app (`app/phone.html`) follows the Figma file "Phygital Wunderkammer" (page Prototypes); its artwork in `app/img/f/` is exported from Figma as SVG. To show a design state without a device, open `phone.html#mock=` plus `arm-alert`, `arm-armed`, `arm-disarmed`, `arm-disconnected`, `controls-cons`, `controls-med`, `controls-full`, `history` or `history-selected`.
+The phone app (`app/phone.html`) follows the Figma file "Phygital Wunderkammer" (page Prototypes); its artwork in `app/img/f/` is exported from Figma as SVG. To show a design state without a device, open `phone.html#mock=` plus `arm-alert`, `arm-armed`, `arm-disarmed`, `arm-disconnected`, `controls-cons`, `controls-med`, `controls-full`, `controls-detect`, `history` or `history-selected`.
 
 ## Recorder
 

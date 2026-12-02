@@ -4,8 +4,10 @@
 //
 // LED:     RED = someone coming closer, GREEN = going away, BLUE = same distance, OFF = nobody
 // Alerts:  alert_logic.h combines radar motion with the sound model (human / animal / background) into
-//          1 = person approaching (beeps, faster as they get closer), 2 = animal (logged, silent), 3 = nothing
-// Remote settings (MQTT topic phygital/<id>/settings, or USB): perimeter_m, volume, alarm_on, led_on
+//          1 = person approaching, 2 = animal, 3 = nothing. Categories chosen in the app's "Detect for"
+//          beep, faster as they get closer; the others are only logged. Default: people only.
+// Remote settings (MQTT topic phygital/<id>/settings, or USB): perimeter_m, volume, alarm_on, led_on,
+//          detect_human, detect_animal
 //
 // Wiring (GPIO numbers; radar TX goes to the ESP32's RX pin and vice versa)
 //   Radar 1: TX->4,  RX->5     Radar 2: TX->6, RX->7     Radar 3: TX->15, RX->16
@@ -36,7 +38,7 @@
 #include "mqtt_link.h"
 #include "alert_logic.h"
 
-const char* FW_VERSION = "0.6.0-s3";
+const char* FW_VERSION = "0.7.0-s3";
 
 // Types (must be at the top for Arduino IDE)
 const int HIST = 8;               // distance history: 8 readings x 0.2 s = ~1.6 s
@@ -60,6 +62,8 @@ struct Config {
   float volume     = 0.01;        // speaker loudness, 0-1.0 (0.01 is very quiet; each doubling is ~6 dB louder)
   bool  alarmOn    = true;        // speaker on/off
   bool  ledOn      = true;        // LED on/off
+  bool  detectHuman  = true;      // "Detect for": people sound the alarm
+  bool  detectAnimal = false;     // "Detect for": animals sound the alarm
 } cfg;
 
 // ================= FIXED SETTINGS =================
@@ -353,6 +357,8 @@ void loadConfig() {
   cfg.volume     = prefs.getFloat("volume", cfg.volume);
   cfg.alarmOn    = prefs.getBool("alarm", cfg.alarmOn);
   cfg.ledOn      = prefs.getBool("led", cfg.ledOn);
+  cfg.detectHuman  = prefs.getBool("det_human", cfg.detectHuman);
+  cfg.detectAnimal = prefs.getBool("det_animal", cfg.detectAnimal);
   prefs.end();
 }
 
@@ -362,6 +368,8 @@ void saveConfig() {
   prefs.putFloat("volume", cfg.volume);
   prefs.putBool("alarm", cfg.alarmOn);
   prefs.putBool("led", cfg.ledOn);
+  prefs.putBool("det_human", cfg.detectHuman);
+  prefs.putBool("det_animal", cfg.detectAnimal);
   prefs.end();
 }
 
@@ -381,7 +389,10 @@ void onRemoteConfig(JsonObjectConst c) {
   bool changed = takeFloat(c, "perimeter_m", cfg.perimeterM, 1.5, 11.0)
                | takeFloat(c, "volume",      cfg.volume,     0.0, 1.0)
                | takeBool (c, "alarm_on",    cfg.alarmOn)
-               | takeBool (c, "led_on",      cfg.ledOn);
+               | takeBool (c, "led_on",      cfg.ledOn)
+               | takeBool (c, "detect_human",  cfg.detectHuman)
+               | takeBool (c, "detect_animal", cfg.detectAnimal);
+  if (!cfg.detectHuman && !cfg.detectAnimal) cfg.detectHuman = true;   // at least one must stay selected
   if (changed) configChanged = true;               // saved + reported from loop()
 }
 
@@ -465,6 +476,8 @@ void sendDeviceInfo() {
   doc["active_volume"] = cfg.volume;
   doc["active_alarm_on"] = cfg.alarmOn;
   doc["active_led_on"] = cfg.ledOn;
+  doc["active_detect_human"] = cfg.detectHuman;
+  doc["active_detect_animal"] = cfg.detectAnimal;
   char buf[512];
   size_t n = serializeJson(doc, buf, sizeof(buf));
   mqttSendInfo(buf, n);
@@ -488,7 +501,9 @@ void sendSettings() {
   doc["volume"]      = cfg.volume;
   doc["alarm_on"]    = cfg.alarmOn;
   doc["led_on"]      = cfg.ledOn;
-  char buf[160];
+  doc["detect_human"]  = cfg.detectHuman;
+  doc["detect_animal"] = cfg.detectAnimal;
+  char buf[200];
   size_t n = serializeJson(doc, buf, sizeof(buf));
   mqttSendSettings(buf, n);
 }
@@ -511,8 +526,9 @@ void readUsbCommands() {
 void onMqttConnect() { sendDeviceInfo(); forceFull = true; }
 
 void printConfig() {
-  Serial.printf("Settings: perimeter %.1f m, volume %.3f, alarm %s, LED %s\n",
-                cfg.perimeterM, cfg.volume, cfg.alarmOn ? "on" : "off", cfg.ledOn ? "on" : "off");
+  Serial.printf("Settings: perimeter %.1f m, volume %.3f, alarm %s, LED %s, detect for %s\n",
+                cfg.perimeterM, cfg.volume, cfg.alarmOn ? "on" : "off", cfg.ledOn ? "on" : "off",
+                cfg.detectHuman && cfg.detectAnimal ? "people + animals" : cfg.detectAnimal ? "animals" : "people");
 }
 
 // Wi-Fi MAC read straight from the chip (WiFi.macAddress() can return zeros before Wi-Fi starts)
@@ -615,16 +631,19 @@ void loop() {
   else if (occupied && !insideNow && millis() - lastInside > EXIT_DELAY_MS) occupied = false;
   const char* zone = (occupied && insideNow) ? "inside" : occupied ? "leaving" : "clear";
 
-  // ---- Alert: 1 human (beep), 2 animal (log only), 3 nothing ----
+  // ---- Alert: 1 human, 2 animal, 3 nothing; the kinds selected in "Detect for" beep ----
+  alertLogic.detectHuman = cfg.detectHuman;
+  alertLogic.detectAnimal = cfg.detectAnimal;
   if (alertLogic.update(rv, millis())) {
+    const char* sound = !alertLogic.alarms() ? " - not selected, no sound" : cfg.alarmOn ? "" : " - alarm off, no sound";
     if (alertLogic.state == ALERT_HUMAN)
-      Serial.printf(">>> ALERT: PERSON APPROACHING (%s)%s\n", alertLogic.reason, cfg.alarmOn ? "" : " - alarm off, no sound");
+      Serial.printf(">>> ALERT: PERSON APPROACHING (%s)%s\n", alertLogic.reason, sound);
     else if (alertLogic.state == ALERT_ANIMAL)
-      Serial.printf(">>> ANIMAL nearby (%s), no sound\n", alertLogic.reason);
+      Serial.printf(">>> ALERT: ANIMAL NEARBY (%s)%s\n", alertLogic.reason, sound);
     if (alertLogic.ended != ALERT_NONE)
       Serial.printf("<<< %s gone, closest %.1f m\n", alertLogic.ended == ALERT_HUMAN ? "Person" : "Animal", alertLogic.endedClosest);
   }
-  if (alertLogic.state == ALERT_HUMAN) {   // same loudness throughout, faster as they get closer
+  if (alertLogic.alarms()) {   // same loudness throughout, faster as they get closer
     float d = AlertLogic::distance(rv);
     if (d > 0) lastAlertDist = d;
     float t = (constrain(lastAlertDist, 1.0f, cfg.perimeterM) - 1.0f) / max(cfg.perimeterM - 1.0f, 0.1f);
@@ -633,7 +652,7 @@ void loop() {
       lastBeep = millis();
     }
   }
-  bool sounding = alertLogic.state == ALERT_HUMAN && cfg.alarmOn && ampOK;
+  bool sounding = alertLogic.alarms() && cfg.alarmOn && ampOK;
 
   // ---- Status line every 0.25 s ----
   if (millis() - lastPrint >= 250) {

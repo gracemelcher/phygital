@@ -6,8 +6,9 @@
 static int failures = 0;
 
 // Runs `secs` seconds: a sound result every second, the radar view every 20 ms.
-static Alert run(RadarView rv, Sound s, float score, float secs, AlertLogic* out = nullptr) {
-  AlertLogic a;
+// human / animal = the app's "Detect for" choices (default: people only).
+static Alert run(RadarView rv, Sound s, float score, float secs, AlertLogic* out = nullptr, bool human = true, bool animal = false) {
+  AlertLogic a; a.detectHuman = human; a.detectAnimal = animal;
   for (unsigned long t = 1000; t <= 1000 + (unsigned long)(secs * 1000); t += 20) {
     if (t % 1000 == 0 && s != SOUND_NONE) a.addSound(s, score, t);
     a.update(rv, t);
@@ -48,6 +49,24 @@ int main() {
   expect("animal footsteps, high", run(none, SOUND_ANIMAL, 0.9, 4), ALERT_ANIMAL);
   expect("animal footsteps, low", run(none, SOUND_ANIMAL, 0.5, 4), ALERT_NONE);
   expect("background", run(none, SOUND_BACKGROUND, 0.95, 4), ALERT_NONE);
+
+  puts("Detect for:");
+  {
+    AlertLogic a;
+    run(close, SOUND_HUMAN, 0.9, 3, &a);
+    expect("people only: person sounds", a.alarms() ? a.state : ALERT_NONE, ALERT_HUMAN);
+    run(close, SOUND_ANIMAL, 0.9, 3, &a);
+    expect("people only: sure animal is logged, silent", a.alarms() ? a.state : ALERT_NONE, ALERT_NONE);
+    run(close, SOUND_ANIMAL, 0.9, 3, &a, true, true);
+    expect("people + animals: sure animal sounds", a.alarms() ? a.state : ALERT_NONE, ALERT_ANIMAL);
+    run(close, SOUND_HUMAN, 0.9, 3, &a, false, true);
+    expect("animals only: person is logged, silent", a.alarms() ? a.state : ALERT_NONE, ALERT_NONE);
+    expect("animals only: person still recorded as human", a.state, ALERT_HUMAN);
+  }
+  expect("animals selected: unsure animal at the edge -> animal", run(edge, SOUND_ANIMAL, 0.5, 3, nullptr, true, true), ALERT_ANIMAL);
+  expect("people + animals: unsure animal, close -> human", run(close, SOUND_ANIMAL, 0.5, 3, nullptr, true, true), ALERT_HUMAN);
+  expect("animals only: unsure animal, close -> animal", run(close, SOUND_ANIMAL, 0.5, 3, nullptr, false, true), ALERT_ANIMAL);
+  expect("animals selected: edge with no footsteps -> nothing", run(edge, SOUND_BACKGROUND, 0.95, 3, nullptr, true, true), ALERT_NONE);
 
   puts("Timing:");
   {

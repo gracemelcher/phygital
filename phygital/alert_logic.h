@@ -1,7 +1,10 @@
 // Alert decision: picks one of three responses, about 50 times a second.
-//   ALERT_HUMAN  (category 1) person approaching: after it holds 1 s, beep faster as they get closer
-//   ALERT_ANIMAL (category 2) animal: no sound; history records it and how close it got
+//   ALERT_HUMAN  (category 1) person approaching
+//   ALERT_ANIMAL (category 2) animal
 //   ALERT_NONE   (category 3) nothing to report
+// "Detect for" in the app (detectHuman / detectAnimal) picks which of 1 and 2 sound the alarm: after the
+// category holds 1 s, beep faster as it gets closer. A category that isn't selected is still recorded
+// in history, silently. Default: people only.
 //
 // Radar motion is the main signal. The sound model (human footsteps / animal footsteps /
 // background noise) only decides what the motion is, or, with no motion, adds weak evidence.
@@ -10,6 +13,7 @@
 //     human footsteps (any confidence)       -> 1
 //     animal footsteps, high confidence      -> 2
 //     animal footsteps, low confidence       -> 1 if the motion is "strong", else 3
+//                                               (animals selected: 2 at the edge; 2 instead of 1 if people aren't selected)
 //     background noise, high confidence      -> 1 if the motion is "strong", else 3
 //     background noise, low confidence       -> 1
 //     no sound result (model not running)    -> 1
@@ -61,6 +65,13 @@ class AlertLogic {
   Alert ended = ALERT_NONE;     // the alert that just ended (set when update() returns true)
   float endedClosest = -1;      // ...and how close it got
   const char* reason = "";      // why the latest instant decision was made (for tuning)
+  bool detectHuman = true;      // "Detect for: Human" - people sound the alarm
+  bool detectAnimal = false;    // "Detect for: Animal" - animals sound the alarm
+
+  // Whether the current alert should sound the alarm
+  bool alarms() const {
+    return (state == ALERT_HUMAN && detectHuman) || (state == ALERT_ANIMAL && detectAnimal);
+  }
 
   void addSound(Sound s, float score, unsigned long now) {
     res[pos] = { s, score, now };
@@ -80,8 +91,10 @@ class AlertLogic {
         case SOUND_HUMAN:  return why(ALERT_HUMAN, "motion + human footsteps");
         case SOUND_ANIMAL:
           if (high) return why(ALERT_ANIMAL, "motion + animal footsteps (sure)");
-          return strong ? why(ALERT_HUMAN, "close or approaching motion, animal unsure")
-                        : why(ALERT_NONE, "motion at the edge, animal unsure");
+          if (strong) return detectHuman ? why(ALERT_HUMAN, "close or approaching motion, animal unsure")
+                                         : why(ALERT_ANIMAL, "close or approaching motion, maybe animal");
+          return detectAnimal ? why(ALERT_ANIMAL, "motion at the edge, maybe animal")
+                              : why(ALERT_NONE, "motion at the edge, animal unsure");
         case SOUND_BACKGROUND:
           if (!high) return why(ALERT_HUMAN, "motion, sound unclear");
           return strong ? why(ALERT_HUMAN, "close or approaching motion, no footsteps")

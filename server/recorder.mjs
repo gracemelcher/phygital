@@ -111,8 +111,13 @@ function alertEvents(id, prev, s, d, t) {
   if (prev.alert === s.alert || prev.alert === undefined && s.alert === 'none') return;
   if (prev.alert === 'animal') event(id, 'animal', `Animal walked by${prev.alert_closest_m >= 0 ? ', closest' + meters(prev.alert_closest_m) : ' (heard, distance unknown)'}`, t);
   if (prev.alert === 'human') event(id, '', `Person gone${prev.alert_closest_m >= 0 ? ', closest' + meters(prev.alert_closest_m) : ''}`, t);
+  // "Detect for" (firmware 0.7+): only the selected kinds sound the alarm; older firmware alarms for people only
+  const selected = s.alert === 'human' ? d.info.active_detect_human !== false : d.info.active_detect_animal === true;
+  const sound = !selected ? ' (not selected, no sound)' : d.info.active_alarm_on === false ? ' (disarmed, no sound)' : ' · alarm sounding';
   if (s.alert === 'human')
-    event(id, 'in', `Person approaching${s.alert_closest_m >= 0 ? ' at' + meters(s.alert_closest_m) : ''}${d.info.active_alarm_on === false ? ' (disarmed, no sound)' : ' · alarm sounding'}`, t);
+    event(id, 'in', `Person approaching${s.alert_closest_m >= 0 ? ' at' + meters(s.alert_closest_m) : ''}${sound}`, t);
+  if (s.alert === 'animal' && selected)
+    event(id, 'in', `Animal approaching${s.alert_closest_m >= 0 ? ' at' + meters(s.alert_closest_m) : ''}${sound}`, t);
 }
 
 function onInfo(id, info, t) {

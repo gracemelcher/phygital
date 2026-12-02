@@ -62,7 +62,7 @@ class DemoSource {
   name = 'Demo';
   connect(h) {
     this.h = h;
-    this.cfg = { perimeter_m: 6, volume: 0.01, alarm_on: false, led_on: true };
+    this.cfg = { perimeter_m: 6, volume: 0.01, alarm_on: false, led_on: true, detect_human: true, detect_animal: false };
     this.t0 = Date.now(); this.prev = [null, null, null]; this.occupied = false; this.lastInside = 0;
     h.status('Demo data', true);
     h.log('Demo mode: a simulated person walks around the device every 75 s.');
@@ -74,7 +74,8 @@ class DemoSource {
     const c = this.cfg;
     this.h.attributes({ firmware: 'demo', board: 'simulated',
       radar1_online: true, radar2_online: true, radar3_online: true, mic_ok: true, speaker_ok: true, sound_ai_ok: true,
-      active_perimeter_m: c.perimeter_m, active_volume: c.volume, active_alarm_on: c.alarm_on, active_led_on: c.led_on });
+      active_perimeter_m: c.perimeter_m, active_volume: c.volume, active_alarm_on: c.alarm_on, active_led_on: c.led_on,
+      active_detect_human: c.detect_human, active_detect_animal: c.detect_animal });
   }
   tick() {
     const t = (Date.now() - this.t0) / 1000;
@@ -104,7 +105,7 @@ class DemoSource {
     if (this.cand !== (this.alert ?? 'none') && Date.now() - this.candSince >= (raw === 'none' ? 2000 : 1000)) { this.alert = this.cand; this.closest = -1; }
     if (this.alert && this.alert !== 'none' && inside && (this.closest < 0 || nearest < this.closest)) this.closest = nearest;
     out.alert = this.alert ?? 'none';
-    out.sounding = out.alert === 'human' && this.cfg.alarm_on ? 1 : 0;
+    out.sounding = this.cfg.alarm_on && (out.alert === 'human' ? this.cfg.detect_human : out.alert === 'animal' && this.cfg.detect_animal) ? 1 : 0;
     if (out.alert !== 'none') out.alert_closest_m = +this.closest.toFixed(2);
     const steps = d < 5 && dirs.some(x => x !== 'same') && Math.random() < 0.6;
     out.sound_label = steps ? (animal ? 'animal_footsteps' : 'human_footsteps') : 'Background_noise';
@@ -121,6 +122,8 @@ class DemoSource {
     if (typeof obj.volume === 'number') c.volume = clamp(obj.volume, 0, 1);
     if (typeof obj.alarm_on === 'boolean') c.alarm_on = obj.alarm_on;
     if (typeof obj.led_on === 'boolean') c.led_on = obj.led_on;
+    for (const k of ['detect_human', 'detect_animal']) if (typeof obj[k] === 'boolean') c[k] = obj[k];
+    if (!c.detect_human && !c.detect_animal) c.detect_human = true;
     this.h.log('Settings: ' + JSON.stringify(c));
     setTimeout(() => this.sendInfo(), 250);
   }

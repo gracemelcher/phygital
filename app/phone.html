@@ -59,6 +59,16 @@ img.a { display: block; max-width: none; }
 .preview { position: absolute; left: 30px; top: 660px; width: 342px; height: 40px; border-radius: 9999px; border: 2px solid var(--rim);
   background: var(--paper); cursor: pointer; padding: 0; font: 600 14px/16px "Instrument Sans", sans-serif; letter-spacing: -0.28px; }
 .preview:disabled { cursor: default; }
+/* "Detect for" dropdown (Figma: caret 24 x 24 at 198, 434; panel 350 x 150 at 22, 468) */
+.caret { position: absolute; left: 198px; top: 434px; width: 24px; height: 24px; border: 0; padding: 0; background: none; cursor: pointer; }
+.caret img { position: absolute; left: 8.587px; top: 4.448px; width: 6.827px; height: 15.104px; transform: rotate(-90deg); transition: transform .15s; }
+.caret.open img { transform: rotate(90deg); }
+#lblRange { cursor: pointer; }
+.dpanel { left: 22px; top: 468px; width: 350px; height: 150px; border: 1px solid var(--well); border-radius: 20px; background: var(--paper); }
+.dhead { left: 43px; top: 491px; font: 600 16px/18px "Instrument Sans", sans-serif; letter-spacing: -0.32px; }
+.drow { position: absolute; left: 43px; width: 309px; height: 24px; border: 0; padding: 0; background: none; cursor: pointer; text-align: left; }
+.drow img { position: absolute; left: 3.79px; top: 3.79px; width: 16.42px; height: 16.42px; }
+.drow span { position: absolute; left: 36px; top: 0; font: 400 16px/24px "Instrument Sans", sans-serif; letter-spacing: -0.32px; white-space: nowrap; }
 
 /* History */
 .legend { left: 26px; top: 105px; width: 86px; height: 53px; border: 0.4px solid var(--card-rim); border-radius: 13px; background: var(--card); }
@@ -153,6 +163,13 @@ pre.log { font: 11px/1.45 ui-monospace, Menlo, monospace; background: var(--pape
     <p class="a vnum" id="volNum">35</p>
     <input class="vol" type="range" id="vol" min="0" max="100" step="1" value="35" aria-label="Alarm volume">
     <button class="preview" id="previewBtn">Preview sensor volume</button>
+    <button class="caret" id="caret" aria-label="Detect for" aria-expanded="false" aria-controls="detect"><img src="img/f/caret.svg" alt=""></button>
+    <div id="detect" hidden>
+      <div class="a dpanel"></div>
+      <p class="a dhead">Detect for</p>
+      <button class="drow" data-kind="human" role="checkbox" style="top:528px"><img src="img/f/check-on.svg" alt=""><span>Human</span></button>
+      <button class="drow" data-kind="animal" role="checkbox" style="top:568px"><img src="img/f/check-off.svg" alt=""><span>Animal</span></button>
+    </div>
   </section>
 
   <!-- ================= HISTORY ================= -->
@@ -253,6 +270,7 @@ const toSlider = v => v <= 0 ? 0 : Math.max(1, Math.min(100, Math.round(100 * Ma
 const HIST_KEY = 'phygital.history.v1', KEEP_S = 3 * 3600;
 let source = null, connected = false, state = {}, info = {}, lastStepsEvent = 0, editingVol = false;
 let range = 'med', armed = false, tab = 'arm';
+let detect = { human: true, animal: false };   // "Detect for": which kinds sound the alarm (the device's detect_human / detect_animal)
 let hist = loadHistory();
 const $ = id => document.getElementById(id);
 
@@ -301,6 +319,7 @@ const handlers = {
     if (info.active_alarm_on != null) armed = !!info.active_alarm_on;
     if (info.active_perimeter_m != null) range = rangeFor(info.active_perimeter_m);
     if (info.active_volume != null && !editingVol) setVolUi(toSlider(info.active_volume));
+    if (info.active_detect_human != null) detect = { human: !!info.active_detect_human, animal: !!info.active_detect_animal };
     if (wasArmed != null && wasArmed !== info.active_alarm_on) addEvent(info.active_alarm_on ? 'Armed' : 'Disarmed', 'set');
     renderAll();
   },
@@ -341,7 +360,10 @@ function detectEvents(a, b) {
     if (a.alert !== b.alert && !(a.alert === undefined && b.alert === 'none')) {
       if (a.alert === 'animal') addEvent(`Animal walked by${a.alert_closest_m >= 0 ? ', closest' + meters(a.alert_closest_m) : ' (heard, distance unknown)'}`, 'animal');
       if (a.alert === 'human') addEvent(`Person gone${a.alert_closest_m >= 0 ? ', closest' + meters(a.alert_closest_m) : ''}`);
-      if (b.alert === 'human') addEvent(`Person approaching${b.alert_closest_m >= 0 ? ' at' + meters(b.alert_closest_m) : ''}${armed ? ' · alarm sounding' : ' (disarmed, no sound)'}`, 'in');
+      const sel = b.alert === 'human' ? detect.human : detect.animal;
+      const sound = !sel ? ' (not selected, no sound)' : armed ? ' · alarm sounding' : ' (disarmed, no sound)';
+      if (b.alert === 'human') addEvent(`Person approaching${b.alert_closest_m >= 0 ? ' at' + meters(b.alert_closest_m) : ''}${sound}`, 'in');
+      if (b.alert === 'animal' && sel) addEvent(`Animal approaching${b.alert_closest_m >= 0 ? ' at' + meters(b.alert_closest_m) : ''}${sound}`, 'in');
     }
   } else {
     if (a.perimeter !== b.perimeter && b.perimeter === 'inside')
@@ -377,15 +399,16 @@ function renderArm() {
   const animal = connected && state.alert === 'animal';
   const dists = [state.nearest_m, ...[1, 2, 3].map(i => state[`r${i}_dist_m`])].filter(v => typeof v === 'number' && v > 0);
   const head = (person || animal) && dists.length > 0;
+  const alarming = (person && detect.human) || (animal && detect.animal);   // the kinds chosen in "Detect for" 
   const m = head ? Math.max(1, Math.round(Math.min(...dists))) : 0;
   $('s-arm').classList.toggle('withhead', head);
   $('alertHead').hidden = !head;
   $('awayText').textContent = `${m} ${m === 1 ? 'meter' : 'meters'} away`;
-  $('awayText').style.color = person ? '' : '#000';
+  $('awayText').style.color = alarming ? '' : '#000';
   $('activityText').textContent = person ? 'Human activity detected' : 'Animal activity detected';
-  $('activityDot').style.visibility = person ? '' : 'hidden';
-  $('puck').src = `img/f/puck-${person && armed ? 'alert' : armed ? 'armed' : 'disarmed'}.svg`;
-  $('armBtn').classList.toggle('red', person && armed);
+  $('activityDot').style.visibility = alarming ? '' : 'hidden';
+  $('puck').src = `img/f/puck-${alarming && armed ? 'alert' : armed ? 'armed' : 'disarmed'}.svg`;
+  $('armBtn').classList.toggle('red', alarming && armed);
   $('armLabel').textContent = armed ? '        Armed ' : '       Disarmed';   // Figma pads the label to make room for the lock icon
   $('lockIc').src = armed ? 'img/f/ic-lock.svg' : 'img/f/ic-unlock.svg';
   $('lockIc').style.left = armed ? '153px' : '145px';
@@ -405,6 +428,16 @@ function renderControls() {
   $('rangeMeters').innerHTML = `<b>${RANGES[range]} </b>meters`;
   for (const id of ['rangeMeters', 'lblRange']) $(id).style.top = range === 'full' ? '435px' : '434px';
   $('previewBtn').disabled = !connected;
+  document.querySelectorAll('#detect .drow').forEach(row => {
+    const on = detect[row.dataset.kind];
+    row.querySelector('img').src = `img/f/check-${on ? 'on' : 'off'}.svg`;
+    row.setAttribute('aria-checked', on);
+  });
+}
+function openDetect(open) {
+  $('detect').hidden = !open;
+  $('caret').classList.toggle('open', open);
+  $('caret').setAttribute('aria-expanded', open);
 }
 // Slider fill width, from Figma (20 → 92 px, 35 → 128 px), reaching the full 342 px at 100.
 function setVolUi(s) {
@@ -538,6 +571,18 @@ document.querySelectorAll('#seg button').forEach(b => b.onclick = () => {
   source.sendConfig({ perimeter_m: RANGES[range] });
   addEvent(`Detection range set to ${b.textContent} (${RANGES[range]} m)`, 'set');
 });
+// "Detect for" dropdown: the caret (or the label) opens it; a tap anywhere else closes it.
+$('caret').onclick = $('lblRange').onclick = e => { e.stopPropagation(); openDetect($('detect').hidden); };
+$('detect').onclick = e => e.stopPropagation();
+document.addEventListener('click', () => { if (!$('detect').hidden) openDetect(false); });
+document.querySelectorAll('#detect .drow').forEach(row => row.onclick = () => {
+  if (!connected) return openSheet(true);
+  const next = { ...detect, [row.dataset.kind]: !detect[row.dataset.kind] };
+  if (!next.human && !next.animal) return;                     // keep at least one selected
+  detect = next; renderControls(); renderArm();
+  source.sendConfig({ detect_human: detect.human, detect_animal: detect.animal });
+  addEvent(`Alarm set for ${detect.human && detect.animal ? 'people and animals' : detect.human ? 'people' : 'animals'}`, 'set');
+});
 $('vol').addEventListener('input', e => { editingVol = true; setVolUi(+e.target.value); });
 $('vol').addEventListener('change', e => {
   editingVol = false;
@@ -552,7 +597,7 @@ if (!('serial' in navigator) || !isSecureContext) $('serialWarn').hidden = false
 setVolUi(35);
 renderAll();
 // Design states for demos and screenshots: phone.html#mock=arm-alert, arm-armed, arm-disarmed, arm-disconnected,
-// controls-cons, controls-med, controls-full, history, history-selected
+// controls-cons, controls-med, controls-full, controls-detect (dropdown open), history, history-selected
 const mock = (location.hash.match(/^#mock=([\w-]+)/) || [])[1];
 if (mock) {
   connected = !mock.endsWith('disconnected');
@@ -560,7 +605,7 @@ if (mock) {
   if (mock === 'arm-alert') state = { alert: 'human', nearest_m: 11 };
   const [scr, opt] = mock.split('-');
   if (scr === 'controls') {
-    range = opt;
+    range = opt === 'detect' ? 'full' : opt;
     setVolUi(opt === 'cons' ? 20 : 35);
   }
   if (scr === 'history') {   // the entries in the History mockups
@@ -574,6 +619,7 @@ if (mock) {
     if (opt === 'selected') selected = hist.detections[1].t;
   }
   document.querySelector(`.tab[data-tab="${scr}"]`)?.click();
+  if (mock === 'controls-detect') openDetect(true);             // after the tab click, which would close it
   renderAll();
 } else if (loadBroker().auto && loadBroker().url) start(new MqttSource(loadBroker()));   // reconnect to the last internet device
 </script>

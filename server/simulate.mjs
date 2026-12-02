@@ -13,7 +13,7 @@ const cfg = { mqttUrl: 'mqtt://localhost:1883', username: '', password: '', topi
 const ID = process.argv[2] || 'phygital-sim';
 const T = k => `${cfg.topicRoot}/${ID}/${k}`;
 
-const settings = { perimeter_m: 6, volume: 0.01, alarm_on: true, led_on: true };
+const settings = { perimeter_m: 6, volume: 0.01, alarm_on: true, led_on: true, detect_human: true, detect_animal: false };
 const client = mqtt.connect(cfg.mqttUrl, {
   username: cfg.username || undefined, password: cfg.password || undefined, clientId: ID,
   will: { topic: T('status'), payload: 'offline', retain: true, qos: 1 },
@@ -24,6 +24,7 @@ function sendInfo() {
     firmware: 'simulator', board: 'simulated', mac_address: '00:00:00:00:00:00', wifi_rssi_dbm: -60,
     radar1_online: true, radar2_online: true, radar3_online: true, psram_ok: true, mic_ok: true, speaker_ok: true, sound_ai_ok: true,
     active_perimeter_m: settings.perimeter_m, active_volume: settings.volume, active_alarm_on: settings.alarm_on, active_led_on: settings.led_on,
+    active_detect_human: settings.detect_human, active_detect_animal: settings.detect_animal,
   }), { retain: true });
 }
 
@@ -43,8 +44,9 @@ client.on('message', (topic, buf) => {
   let changed = false;
   for (const [k, lo, hi] of [['perimeter_m', 1.5, 11], ['volume', 0, 1]])
     if (typeof m[k] === 'number' && clamp(m[k], lo, hi) !== settings[k]) { settings[k] = clamp(m[k], lo, hi); changed = true; }
-  for (const k of ['alarm_on', 'led_on'])
+  for (const k of ['alarm_on', 'led_on', 'detect_human', 'detect_animal'])
     if (typeof m[k] === 'boolean' && m[k] !== settings[k]) { settings[k] = m[k]; changed = true; }
+  if (!settings.detect_human && !settings.detect_animal) settings.detect_human = true;
   if (changed) {
     console.log('Settings:', JSON.stringify(settings));
     sendInfo();
@@ -105,10 +107,11 @@ setInterval(() => {
   if (raw !== candidate) { candidate = raw; candidateSince = Date.now(); }
   if (candidate !== alert && Date.now() - candidateSince >= (candidate === 'none' ? 2000 : 1000)) {
     alert = candidate; closest = -1;
-    if (alert !== 'none') console.log(alert === 'human' ? 'ALERT: person approaching (beeping)' : 'Animal nearby (no sound)');
+    const beeps = alert === 'human' ? settings.detect_human : settings.detect_animal;
+    if (alert !== 'none') console.log(`${alert === 'human' ? 'ALERT: person approaching' : 'Animal nearby'} (${beeps ? 'beeping' : 'not selected, no sound'})`);
   }
   if (alert !== 'none' && inside && (closest < 0 || nearest < closest)) closest = nearest;
-  Object.assign(out, { alert, alert_reason: lastReason, sounding: alert === 'human' && settings.alarm_on ? 1 : 0 });
+  Object.assign(out, { alert, alert_reason: lastReason, sounding: settings.alarm_on && (alert === 'human' ? settings.detect_human : alert === 'animal' && settings.detect_animal) ? 1 : 0 });
   if (alert !== 'none') out.alert_closest_m = +closest.toFixed(2);
   client.publish(T('telemetry'), JSON.stringify(out));
 }, 1000);
