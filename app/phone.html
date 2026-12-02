@@ -141,7 +141,7 @@ pre.log { font: 11px/1.45 ui-monospace, Menlo, monospace; background: var(--pape
       <img class="a" id="activityDot" src="img/f/dot-red.svg" alt="" style="left:100px; top:214px; width:25px; height:25px">
       <p class="a activity" id="activityText">Human activity detected</p>
     </div>
-    <img class="a puck" id="puck" src="img/f/puck-disarmed.svg" alt="">
+    <img class="a puck" id="puck" src="img/f/puck-disarmed.svg?v=hex" alt="">
     <button class="armbtn" id="armBtn"><span id="armLabel">       Disarmed</span></button>
     <img class="a lockic" id="lockIc" src="img/f/ic-unlock.svg" alt="" style="left:145px">
   </section>
@@ -407,7 +407,7 @@ function renderArm() {
   $('awayText').style.color = alarming ? '' : '#000';
   $('activityText').textContent = person ? 'Human activity detected' : 'Animal activity detected';
   $('activityDot').style.visibility = alarming ? '' : 'hidden';
-  $('puck').src = `img/f/puck-${alarming && armed ? 'alert' : armed ? 'armed' : 'disarmed'}.svg`;
+  $('puck').src = `img/f/puck-${alarming && armed ? 'alert' : armed ? 'armed' : 'disarmed'}.svg?v=hex`;
   $('armBtn').classList.toggle('red', alarming && armed);
   $('armLabel').textContent = armed ? '        Armed ' : '       Disarmed';   // Figma pads the label to make room for the lock icon
   $('lockIc').src = armed ? 'img/f/ic-lock.svg' : 'img/f/ic-unlock.svg';
