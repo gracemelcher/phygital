@@ -37,8 +37,9 @@
 #include "DFRobot_C4002.h"
 #include "mqtt_link.h"
 #include "alert_logic.h"
+#include "boot_log.h"
 
-const char* FW_VERSION = "0.8.0-s3";
+const char* FW_VERSION = "0.8.1-s3";
 
 // Types (must be at the top for Arduino IDE)
 const int HIST = 8;               // distance history: 8 readings x 0.2 s = ~1.6 s
@@ -486,6 +487,8 @@ void sendDeviceInfo() {
   doc["mic_ok"] = micOK;
   doc["speaker_ok"] = ampOK;
   doc["sound_ai_ok"] = aiOK;
+  doc["start_count"] = bootlog::cur.n;
+  doc["started_after"] = bootlog::reasonName(bootlog::cur.reason);
   doc["active_perimeter_m"] = cfg.perimeterM;
   doc["active_volume"] = cfg.volume;
   doc["active_alarm_on"] = cfg.alarmOn;
@@ -493,7 +496,7 @@ void sendDeviceInfo() {
   doc["active_detect_human"] = cfg.detectHuman;
   doc["active_detect_animal"] = cfg.detectAnimal;
   doc["active_demo_radar"] = cfg.demoRadar;
-  char buf[512];
+  char buf[640];
   size_t n = serializeJson(doc, buf, sizeof(buf));
   mqttSendInfo(buf, n);
   Serial.printf("@A %s\n", buf);   // same data over USB, for the web app
@@ -562,22 +565,22 @@ void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);          // don't stall when no computer is reading the USB port
   delay(1500);                       // give the USB serial port time to appear
-  {
-    const char* why[] = {"unknown","power on","external pin","software restart","crash (panic)","interrupt watchdog",
-                         "task watchdog","other watchdog","deep sleep","brownout (power dipped)","SDIO","USB","JTAG"};
-    int rr = esp_reset_reason();
-    Serial.printf("\nStarted after: %s\n", (rr >= 0 && rr <= 12) ? why[rr] : "unknown");
-  }
+  bootlog::start();                  // prints why the previous starts ended
+  bootlog::step(1);
   loadConfig();
 
+  bootlog::step(2);
   pinMode(LED_RED, OUTPUT); pinMode(LED_GREEN, OUTPUT); pinMode(LED_BLUE, OUTPUT);
   showColor(RED); delay(400); showColor(GREEN); delay(400); showColor(BLUE); delay(400); showColor(OFF);
 
+  bootlog::step(3);
   amp.setPins(AMP_BCLK, AMP_LRC, AMP_DIN);
   ampOK = amp.begin(I2S_MODE_STD, AMP_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
   Serial.println(ampOK ? "Speaker ready." : "Speaker FAILED - check BCLK, LRC, DIN");
+  bootlog::step(4);
   if (ampOK) ampTone(0, 100);
 
+  bootlog::step(5);
   // Sound AI buffers (2 x 88 KB): in PSRAM if enabled, otherwise internal RAM
   for (int16_t** b : { &aiBuf, &aiSnap })
     *b = psramFound() ? (int16_t*)ps_calloc(AI_WINDOW, sizeof(int16_t)) : (int16_t*)calloc(AI_WINDOW, sizeof(int16_t));
@@ -585,6 +588,7 @@ void setup() {
   Serial.printf("PSRAM: %s\n", psramFound() ? "found" : "NOT found (Tools > PSRAM > QSPI PSRAM)");
   Serial.println(aiOK ? "Sound AI ready." : "Sound AI FAILED - not enough memory");
 
+  bootlog::step(6);
   i2s.setPins(MIC_SCK, MIC_WS, -1, MIC_SD);
   micOK = i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH);
   if (micOK) for (int k = 0; k < 5; k++) i2s.readBytes((char*)micBuf, sizeof(micBuf));
@@ -595,18 +599,22 @@ void setup() {
   for (int i = 0; i < NUM_RADARS; i++) {
     char name[10];
     snprintf(name, sizeof(name), "Radar %d", i + 1);
+    bootlog::step(7 + i);
     radarPort[i]->setRxBufferSize(1024);
     r[i].online = setupRadar(radars[i], name);
   }
 
+  bootlog::step(10);
   WiFi.mode(WIFI_STA);
   Serial.printf("Wi-Fi MAC address: %s   <- register this one\n", wifiMac().c_str());
   mqttBegin(handleCommand, onMqttConnect);
 
   printConfig();
+  bootlog::step(11);
   beep(1500, 60);                    // "armed"
   Serial.println("LED: RED = closer, GREEN = away, BLUE = same distance");
   Serial.println("-------------------------------------------------------------------------------");
+  bootlog::setupDone();
 }
 
 // ================= LOOP =================
@@ -689,6 +697,7 @@ void loop() {
   // ---- MQTT + USB ----
   readUsbCommands();
   mqttLoop();
+  bootlog::tick(WiFi.status(), WiFi.RSSI(), mqttIsConnected(), mqttFailCount, mqttLastState);
   if (configChanged) {
     configChanged = false;
     saveConfig();

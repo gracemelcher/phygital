@@ -58,6 +58,10 @@ void mqttBegin(MessageHandler onMessage, ConnectHandler onConnect) {
   snprintf(tSettings,  sizeof(tSettings),  "%s/%s/settings",  r, id);
   snprintf(tCmd,       sizeof(tCmd),       "%s/%s/cmd",       r, id);
   WiFi.setAutoReconnect(true);
+  // Low transmit power from the very first radio use (the scan below included):
+  // - on battery, full power draws a current spike that dips the 5V supply and restarts the board (brownout)
+  // - some ESP32-S3 clone boards can't complete the handshake at full power (AUTH_EXPIRE)
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
 
   // Diagnostics: show whether our network is visible, and why the access point refuses us.
   int n = WiFi.scanNetworks();
@@ -79,9 +83,7 @@ void mqttBegin(MessageHandler onMessage, ConnectHandler onConnect) {
     }
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
-  // Some ESP32-S3 clone boards can hear access points but can't complete the
-  // handshake at full transmit power (shows as AUTH_EXPIRE). Lower power fixes it.
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);   // again: the scan can reset it
   WiFi.begin(WIFI_SSID, WIFI_PASS);
 #if MQTT_TLS
   mqttNet.setCACert(MQTT_CA_CERT);
@@ -94,9 +96,12 @@ void mqttBegin(MessageHandler onMessage, ConnectHandler onConnect) {
   Serial.printf("Wi-Fi: connecting in the background... (MQTT topics %s/%s/...)\n", MQTT_TOPIC_ROOT, MQTT_CLIENT_ID);
 }
 
+int mqttFailCount = 0, mqttLastState = 0;   // for the restart log
+
 static bool pub(const char* topic, const char* json, size_t len, bool retained) {
   return mqtt.connected() && mqtt.publish(topic, (const uint8_t*)json, len, retained);
 }
+bool mqttIsConnected() { return mqtt.connected(); }
 bool mqttSendTelemetry(const char* json, size_t len) { return pub(tTelemetry, json, len, false); }
 bool mqttSendInfo(const char* json, size_t len)      { return pub(tInfo, json, len, true); }
 bool mqttSendSettings(const char* json, size_t len)  { return pub(tSettings, json, len, true); }
@@ -130,6 +135,7 @@ void mqttLoop() {
   // Last will: if we drop off, the broker sets status to "offline" for us.
   if (!mqtt.connect(MQTT_CLIENT_ID, user, pass, tStatus, 1, true, "offline")) {
     int st = mqtt.state();
+    mqttFailCount++; mqttLastState = st;
     Serial.printf("failed (state %d)%s\n", st,
                   st == 4 || st == 5 ? " - wrong MQTT_USER / MQTT_PASS" :
                   st == -2 ? " - can't reach the broker (host, port, TLS certificate, or network blocks the port)" : "");
