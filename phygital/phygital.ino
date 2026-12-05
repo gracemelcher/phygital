@@ -38,8 +38,9 @@
 #include "mqtt_link.h"
 #include "alert_logic.h"
 #include "boot_log.h"
+#include <esp_private/brownout.h>
 
-const char* FW_VERSION = "0.8.1-s3";
+const char* FW_VERSION = "0.8.2-s3";
 
 // Types (must be at the top for Arduino IDE)
 const int HIST = 8;               // distance history: 8 readings x 0.2 s = ~1.6 s
@@ -562,6 +563,9 @@ String wifiMac() {
 
 // ================= SETUP =================
 void setup() {
+  // On battery, switching the Wi-Fi radio on dips the 5V supply for a moment, and the chip's
+  // brownout detector restarted the board every time (see the restart log). Ride through the dip instead.
+  esp_brownout_disable();
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);          // don't stall when no computer is reading the USB port
   delay(1500);                       // give the USB serial port time to appear
