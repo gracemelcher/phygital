@@ -51,7 +51,7 @@ img.a { display: block; max-width: none; }
 .seg { position: absolute; left: 30px; top: 474px; width: 342px; height: 50px; border-radius: 9999px; background: var(--well); }
 .seg button { position: absolute; border: 0; background: none; padding: 0; cursor: pointer; border-radius: 9999px;
   font: 500 14px/14px "Instrument Sans", sans-serif; letter-spacing: -0.24px; white-space: nowrap; transition: background .15s; }
-.seg button.on { background: var(--paper); font-weight: 600; line-height: 16px; }
+.seg button.on { background: var(--paper); font-weight: 600; }
 .vtrack { left: 34px; top: 592px; width: 338px; height: 50px; border-radius: 33px; background: var(--well); }
 .vfill { left: 30px; top: 592px; height: 51px; border-radius: 33px; background: var(--paper); border: 2px solid var(--well); }
 .vnum { right: 47px; top: 608px; font: 600 16px/normal "Instrument Sans", sans-serif; pointer-events: none; }
@@ -248,12 +248,9 @@ pre.log { font: 11px/1.45 ui-monospace, Menlo, monospace; background: var(--pape
 // Range presets → alarm radius (perimeter_m, 1.5–11 m on the device), as labelled in the design.
 const RANGES = { cons: 5, med: 7, full: 11 };
 const rangeFor = m => m <= 6 ? 'cons' : m <= 9 ? 'med' : 'full';
-// Segmented control and scene art per range, from the Figma frames: [x, width, height] of each tab inside the 342 x 50 control.
-const SEG = {
-  cons: { cons: [5, 124, 40], med: [135, 86, 32], full: [227, 101, 32] },
-  med:  { cons: [4, 124, 43], med: [134, 91, 40], full: [231, 101, 32] },
-  full: { cons: [4, 124, 43], med: [134, 75, 32], full: [215, 122, 40] },
-};
+// Segmented control: [x, width] of each tab inside the 342 x 50 control. The same for every range, so nothing
+// shifts when the selection changes (the Figma frames differ by a pixel or two between ranges).
+const SEG = { cons: [4, 124], med: [134, 91], full: [231, 107] };
 // The yellow detection zone drawn over the tent scene: [file, left, top, width, height]
 const ZONE = {
   cons: [['cons-1', 142, 325, 158, 49]],
@@ -417,16 +414,14 @@ function renderArm() {
 
 function renderControls() {
   document.querySelectorAll('#seg button').forEach(btn => {
-    const [x, w, h] = SEG[range][btn.dataset.range];
+    const [x, w] = SEG[btn.dataset.range];
     btn.classList.toggle('on', btn.dataset.range === range);
-    Object.assign(btn.style, { left: x + 'px', width: w + 'px', height: h + 'px', top: (50 - h) / 2 + 'px' });
+    Object.assign(btn.style, { left: x + 'px', width: w + 'px', height: '40px', top: '5px' });
   });
-  $('seg').style.top = range === 'full' ? '475px' : '474px';
   $('scene').src = range === 'full' ? 'img/f/scene-full-base.svg' : 'img/f/scene.svg';
   $('rangeArt').innerHTML = ZONE[range].map(([f, l, t, w, h]) =>
     `<img class="a" src="img/f/${f}.svg" alt="" style="left:${l}px; top:${t}px; width:${w}px; height:${h}px">`).join('');
   $('rangeMeters').innerHTML = `<b>${RANGES[range]} </b>meters`;
-  for (const id of ['rangeMeters', 'lblRange']) $(id).style.top = range === 'full' ? '435px' : '434px';
   $('previewBtn').disabled = !connected;
   document.querySelectorAll('#detect .drow').forEach(row => {
     const on = detect[row.dataset.kind];
